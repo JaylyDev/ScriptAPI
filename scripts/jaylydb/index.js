@@ -116,7 +116,6 @@ class JaylyDB {
      * Sync between objective and local state
      * @internal
      */
-    // Correccion - Poll: skip undefined participants returned by getParticipants() (#334)
     updateParticipants() {
         this.localState.clear();
         for (const participant of this.objective.getParticipants()) {
@@ -138,7 +137,6 @@ class JaylyDB {
      * @param id An identifier for the database
      * @param encrypted whether this database is encrypted or not, note that encryption state cannot be changed after creation
      */
-    // Correccion - Poll: run the sync every 20 ticks instead of every tick (#311)
     constructor(id, encrypted = false) {
         this.objective = world.scoreboard.getObjective("jaylydb:" + id) ?? world.scoreboard.addObjective("jaylydb:" + id, uuid());
         this.encrypted = encrypted;
