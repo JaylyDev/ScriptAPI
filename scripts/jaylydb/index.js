@@ -23,6 +23,8 @@
  */
 import { ScoreboardIdentityType, system, world } from "@minecraft/server";
 const version = "1.1.3";
+/** Ticks between each sync with the scoreboard (20 ticks = 1 second) */
+const SYNC_INTERVAL = 20;
 const str = () => ('00000000000000000' + (Math.random() * 0xffffffffffffffff).toString(16)).slice(-16);
 /**
  * A rough mechanism for create a random uuid. Not as secure as uuid without as much of a guarantee of uniqueness,
@@ -136,6 +138,7 @@ class JaylyDB {
      * @param id An identifier for the database
      * @param encrypted whether this database is encrypted or not, note that encryption state cannot be changed after creation
      */
+    // Correccion - Poll: run the sync every 20 ticks instead of every tick (#311)
     constructor(id, encrypted = false) {
         this.objective = world.scoreboard.getObjective("jaylydb:" + id) ?? world.scoreboard.addObjective("jaylydb:" + id, uuid());
         this.encrypted = encrypted;
@@ -159,7 +162,7 @@ class JaylyDB {
                 console.error(`[JaylyDB] There is a sync issue with database '${id}'.`);
                 this.SYNC_OK = false;
             }
-        });
+        }, SYNC_INTERVAL); // #311: sync once per second instead of every tick
     }
     /**
      * @returns the number of elements in the database.
