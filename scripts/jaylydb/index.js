@@ -114,10 +114,12 @@ class JaylyDB {
      * Sync between objective and local state
      * @internal
      */
+    // Correccion - Poll: skip undefined participants returned by getParticipants() (#334)
     updateParticipants() {
         this.localState.clear();
         for (const participant of this.objective.getParticipants()) {
-            if (participant.type !== ScoreboardIdentityType.FakePlayer)
+            // getParticipants() can contain undefined entries for removed identities (#334)
+            if (!participant || participant.type !== ScoreboardIdentityType.FakePlayer)
                 continue;
             const data = DisplayName.parse(participant.displayName, this.objective, this.salt);
             const key = Object.keys(data)[0];
