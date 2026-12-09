@@ -23,11 +23,9 @@
  * IN THE SOFTWARE.
  */
 
-import { ScoreboardIdentity, ScoreboardIdentityType, ScoreboardObjective, system, world } from "@minecraft/server";
+import { ScoreboardIdentityType, ScoreboardObjective, system, world } from "@minecraft/server";
 
 const version = "1.1.3";
-/** Ticks between each sync with the scoreboard (20 ticks = 1 second) */
-const SYNC_INTERVAL = 20;
 const str = () => ('00000000000000000' + (Math.random() * 0xffffffffffffffff).toString(16)).slice(-16);
 /**
  * A rough mechanism for create a random uuid. Not as secure as uuid without as much of a guarantee of uniqueness,
@@ -108,7 +106,6 @@ const DisplayName = {
 };
 
 interface CacheData {
-  identity: ScoreboardIdentity;
   encoded_value: string;
   decoded_value: string | number | boolean;
 };
@@ -125,26 +122,55 @@ class JaylyDB implements Map<string, string | number | boolean> {
   private readonly localState = new Map<string, CacheData>();
   /** @internal */
   private readonly salt: string | undefined;
-  /** @internal */  
-  private SYNC_OK: boolean = true;
+  /** @internal */
+  private readonly queue: (() => void)[] = [];
+  /** @internal */
+  private queueHead: number = 0;
+  /** @internal */
+  private queueRunning: boolean = false;
   /**
    * Sync between objective and local state
    * @internal
    */
   private updateParticipants() {
-    this.localState.clear();
     for (const participant of this.objective.getParticipants()) {
-      // getParticipants() can contain undefined entries for removed identities (#334)
+      // getParticipants() can rarely contain undefined entries for removed identities
       if (!participant || participant.type !== ScoreboardIdentityType.FakePlayer) continue;
-      const data = DisplayName.parse(participant.displayName, this.objective, this.salt);
+      const displayName = participant.displayName;
+      const data = DisplayName.parse(displayName, this.objective, this.salt);
       const key = Object.keys(data)[0];
-      const value = data[key];
+      if (this.localState.has(key)) continue;
       this.localState.set(key, {
-        identity: participant,
-        encoded_value: participant.displayName,
-        decoded_value: value
+        encoded_value: displayName,
+        decoded_value: data[key]
       });
     };
+  }
+  /** @internal */
+  private enqueue(task: () => void) {
+    this.queue.push(task);
+    if (this.queueRunning) return;
+    this.queueRunning = true;
+    system.runJob(this.drainQueue());
+  }
+  /** @internal */
+  private *drainQueue(): Generator<void, void, void> {
+    try {
+      while (this.queueHead < this.queue.length) {
+        const task = this.queue[this.queueHead++];
+        if (this.queueHead * 2 > this.queue.length) {
+          this.queue.splice(0, this.queueHead);
+          this.queueHead = 0;
+        }
+        if (!this.objective.isValid) return;
+        task();
+        yield;
+      }
+    } finally {
+      this.queue.splice(0, this.objective.isValid ? this.queueHead : this.queue.length);
+      this.queueHead = 0;
+      this.queueRunning = false;
+    }
   }
   /**
    * @param id An identifier for the database
@@ -155,26 +181,26 @@ class JaylyDB implements Map<string, string | number | boolean> {
     this.encrypted = encrypted;
     this.salt = this.encrypted ? this.objective.displayName : undefined;
 
-    // Fetch all data when database initialize
-    this.updateParticipants();
-
-    system.runInterval(() => {
-      const objective = world.scoreboard.getObjective("jaylydb:" + id);
-
-      if (objective) {
-        if (this.SYNC_OK === false) {
-          // Dump everything from local cache to objective
-          for (const [, value] of this.localState.entries()) this.objective.setScore(value.encoded_value, 0);
-          console.log(`[JaylyDB] Database '${objective.id.slice(6)}' is now synced.`);
+    for (const participant of this.objective.getParticipants()) {
+      // getParticipants() can rarely contain undefined entries for removed identities
+      if (!participant) continue;
+      this.enqueue(() => {
+        if (!participant.isValid || participant.type !== ScoreboardIdentityType.FakePlayer) return;
+        const displayName = participant.displayName;
+        const data = DisplayName.parse(displayName, this.objective, this.salt);
+        const key = Object.keys(data)[0];
+        if (this.localState.has(key)) {
+          if (this.localState.get(key)?.encoded_value !== displayName) {
+            this.objective.removeParticipant(participant);
+          }
+          return;
         }
-        else this.updateParticipants();
-        this.SYNC_OK = true;
-      }
-      else if (this.SYNC_OK === true) {
-        console.error(`[JaylyDB] There is a sync issue with database '${id}'.`);
-        this.SYNC_OK = false;
-      }
-    }, SYNC_INTERVAL); // #311: sync once per second instead of every tick
+        this.localState.set(key, {
+          encoded_value: displayName,
+          decoded_value: data[key]
+        });
+      });
+    }
   }
   /**
    * @returns the number of elements in the database.
@@ -192,8 +218,17 @@ class JaylyDB implements Map<string, string | number | boolean> {
    * Clears every element in the database.
    */
   clear(): void {
-    this.localState.forEach(participant => this.objective.removeParticipant(participant.identity));
+    this.queue.length = 0;
+    this.queueHead = 0;
     this.localState.clear();
+    for (const participant of this.objective.getParticipants()) {
+      if (!participant) continue;
+      this.enqueue(() => {
+        if (participant.isValid && participant.type === ScoreboardIdentityType.FakePlayer) {
+          this.objective.removeParticipant(participant);
+        }
+      });
+    }
   }
   /**
    * @returns — true if an element in the database exists and has been removed, false otherwise.
@@ -201,11 +236,11 @@ class JaylyDB implements Map<string, string | number | boolean> {
   delete(key: string): boolean {
     const participant = this.localState.get(key);
     if (!participant) return false;
-  
-    const success = this.objective.removeParticipant(participant.identity);
-    this.localState.delete(key);
 
-    return success;
+    this.localState.delete(key);
+    this.enqueue(() => this.objective.removeParticipant(participant.encoded_value));
+
+    return true;
   }  
   /**
    * Executes a provided function once per each key/value pair in the database, in insertion order.
@@ -239,15 +274,15 @@ class JaylyDB implements Map<string, string | number | boolean> {
     if (encoded.length > 32767) throw new RangeError("JaylyDB::set only accepts a string value less than 32767 characters.");
 
     // push change to disk
-    const participant = this.localState.get(key);
-    if (participant) this.objective.removeParticipant(participant.identity);
-    this.objective.setScore(encoded, 0);
-    const data = {
+    const previous = this.localState.get(key)?.encoded_value;
+    this.localState.set(key, {
       encoded_value: encoded,
       decoded_value: value,
-      identity: this.objective.getParticipants().find(participant => participant.displayName === encoded)!,
-    };
-    this.localState.set(key, data);
+    });
+    this.enqueue(() => {
+      if (previous !== undefined) this.objective.removeParticipant(previous);
+      this.objective.setScore(encoded, 0);
+    });
 
     return this;
   }
