@@ -23,6 +23,7 @@
  */
 import { ScoreboardIdentityType, system, world } from "@minecraft/server";
 const version = "1.1.3";
+const SYNC_INTERVAL = 20;
 const str = () => ('00000000000000000' + (Math.random() * 0xffffffffffffffff).toString(16)).slice(-16);
 /**
  * A rough mechanism for create a random uuid. Not as secure as uuid without as much of a guarantee of uniqueness,
@@ -109,11 +110,15 @@ class JaylyDB {
     /** @internal */
     salt;
     /** @internal */
+    SYNC_OK = true;
+    /** @internal */
     queue = [];
     /** @internal */
     queueHead = 0;
     /** @internal */
     queueRunning = false;
+    /** @internal */
+    writeVersion = 0;
     /**
      * Sync between objective and local state
      * @internal
@@ -164,6 +169,37 @@ class JaylyDB {
             this.queueRunning = false;
         }
     }
+    /** @internal */
+    enqueueSync() {
+        const participants = this.objective.getParticipants();
+        if (participants.length === 0 && this.localState.size === 0)
+            return;
+        const startVersion = this.writeVersion;
+        const nextState = new Map();
+        for (const participant of participants) {
+            // getParticipants() can rarely contain undefined entries for removed identities
+            if (!participant)
+                continue;
+            this.enqueue(() => {
+                if (this.writeVersion !== startVersion || !participant.isValid || participant.type !== ScoreboardIdentityType.FakePlayer)
+                    return;
+                const displayName = participant.displayName;
+                const data = DisplayName.parse(displayName, this.objective, this.salt);
+                const key = Object.keys(data)[0];
+                nextState.set(key, {
+                    encoded_value: displayName,
+                    decoded_value: data[key]
+                });
+            });
+        }
+        this.enqueue(() => {
+            if (this.writeVersion !== startVersion)
+                return;
+            this.localState.clear();
+            for (const [key, data] of nextState)
+                this.localState.set(key, data);
+        });
+    }
     /**
      * @param id An identifier for the database
      * @param encrypted whether this database is encrypted or not, note that encryption state cannot be changed after creation
@@ -194,6 +230,26 @@ class JaylyDB {
                 });
             });
         }
+        system.runInterval(() => {
+            if (this.queueRunning)
+                return;
+            const objective = world.scoreboard.getObjective("jaylydb:" + id);
+            if (objective) {
+                if (this.SYNC_OK === false) {
+                    for (const [, value] of this.localState.entries()) {
+                        this.enqueue(() => this.objective.setScore(value.encoded_value, 0));
+                    }
+                    console.log(`[JaylyDB] Database '${objective.id.slice(6)}' is now synced.`);
+                }
+                else
+                    this.enqueueSync();
+                this.SYNC_OK = true;
+            }
+            else if (this.SYNC_OK === true) {
+                console.error(`[JaylyDB] There is a sync issue with database '${id}'.`);
+                this.SYNC_OK = false;
+            }
+        }, SYNC_INTERVAL);
     }
     /**
      * @returns the number of elements in the database.
@@ -211,6 +267,7 @@ class JaylyDB {
      * Clears every element in the database.
      */
     clear() {
+        this.writeVersion++;
         this.queue.length = 0;
         this.queueHead = 0;
         this.localState.clear();
@@ -231,6 +288,7 @@ class JaylyDB {
         const participant = this.localState.get(key);
         if (!participant)
             return false;
+        this.writeVersion++;
         this.localState.delete(key);
         this.enqueue(() => this.objective.removeParticipant(participant.encoded_value));
         return true;
@@ -270,6 +328,7 @@ class JaylyDB {
         if (encoded.length > 32767)
             throw new RangeError("JaylyDB::set only accepts a string value less than 32767 characters.");
         // push change to disk
+        this.writeVersion++;
         const previous = this.localState.get(key)?.encoded_value;
         this.localState.set(key, {
             encoded_value: encoded,

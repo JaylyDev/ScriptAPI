@@ -26,6 +26,7 @@
 import { ScoreboardIdentityType, ScoreboardObjective, system, world } from "@minecraft/server";
 
 const version = "1.1.3";
+const SYNC_INTERVAL = 20;
 const str = () => ('00000000000000000' + (Math.random() * 0xffffffffffffffff).toString(16)).slice(-16);
 /**
  * A rough mechanism for create a random uuid. Not as secure as uuid without as much of a guarantee of uniqueness,
@@ -123,11 +124,15 @@ class JaylyDB implements Map<string, string | number | boolean> {
   /** @internal */
   private readonly salt: string | undefined;
   /** @internal */
+  private SYNC_OK: boolean = true;
+  /** @internal */
   private readonly queue: (() => void)[] = [];
   /** @internal */
   private queueHead: number = 0;
   /** @internal */
   private queueRunning: boolean = false;
+  /** @internal */
+  private writeVersion: number = 0;
   /**
    * Sync between objective and local state
    * @internal
@@ -172,6 +177,33 @@ class JaylyDB implements Map<string, string | number | boolean> {
       this.queueRunning = false;
     }
   }
+  /** @internal */
+  private enqueueSync() {
+    const participants = this.objective.getParticipants();
+    if (participants.length === 0 && this.localState.size === 0) return;
+
+    const startVersion = this.writeVersion;
+    const nextState = new Map<string, CacheData>();
+    for (const participant of participants) {
+      // getParticipants() can rarely contain undefined entries for removed identities
+      if (!participant) continue;
+      this.enqueue(() => {
+        if (this.writeVersion !== startVersion || !participant.isValid || participant.type !== ScoreboardIdentityType.FakePlayer) return;
+        const displayName = participant.displayName;
+        const data = DisplayName.parse(displayName, this.objective, this.salt);
+        const key = Object.keys(data)[0];
+        nextState.set(key, {
+          encoded_value: displayName,
+          decoded_value: data[key]
+        });
+      });
+    }
+    this.enqueue(() => {
+      if (this.writeVersion !== startVersion) return;
+      this.localState.clear();
+      for (const [key, data] of nextState) this.localState.set(key, data);
+    });
+  }
   /**
    * @param id An identifier for the database
    * @param encrypted whether this database is encrypted or not, note that encryption state cannot be changed after creation
@@ -201,6 +233,26 @@ class JaylyDB implements Map<string, string | number | boolean> {
         });
       });
     }
+
+    system.runInterval(() => {
+      if (this.queueRunning) return;
+      const objective = world.scoreboard.getObjective("jaylydb:" + id);
+
+      if (objective) {
+        if (this.SYNC_OK === false) {
+          for (const [, value] of this.localState.entries()) {
+            this.enqueue(() => this.objective.setScore(value.encoded_value, 0));
+          }
+          console.log(`[JaylyDB] Database '${objective.id.slice(6)}' is now synced.`);
+        }
+        else this.enqueueSync();
+        this.SYNC_OK = true;
+      }
+      else if (this.SYNC_OK === true) {
+        console.error(`[JaylyDB] There is a sync issue with database '${id}'.`);
+        this.SYNC_OK = false;
+      }
+    }, SYNC_INTERVAL);
   }
   /**
    * @returns the number of elements in the database.
@@ -218,6 +270,7 @@ class JaylyDB implements Map<string, string | number | boolean> {
    * Clears every element in the database.
    */
   clear(): void {
+    this.writeVersion++;
     this.queue.length = 0;
     this.queueHead = 0;
     this.localState.clear();
@@ -237,6 +290,7 @@ class JaylyDB implements Map<string, string | number | boolean> {
     const participant = this.localState.get(key);
     if (!participant) return false;
 
+    this.writeVersion++;
     this.localState.delete(key);
     this.enqueue(() => this.objective.removeParticipant(participant.encoded_value));
 
@@ -274,6 +328,7 @@ class JaylyDB implements Map<string, string | number | boolean> {
     if (encoded.length > 32767) throw new RangeError("JaylyDB::set only accepts a string value less than 32767 characters.");
 
     // push change to disk
+    this.writeVersion++;
     const previous = this.localState.get(key)?.encoded_value;
     this.localState.set(key, {
       encoded_value: encoded,
