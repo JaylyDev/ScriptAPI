@@ -18,16 +18,16 @@
     "url": "https://github.com/JaylyDev/ScriptAPI/issues"
   },
   "homepage": "https://github.com/JaylyDev/ScriptAPI#readme",
-  "overrides": {
-    "@minecraft/vanilla-data": "1.26.13"
-  },
   "dependencies": {
-    "@minecraft/server": "^2.8.0",
-    "@minecraft/server-ui": "^2.3.0"
+    "@minecraft/common": "^1.3.0",
+    "@minecraft/gameplay-utilities": "^1.3.1",
+    "@minecraft/math": "^2.4.1",
+    "@minecraft/server": "^2.12.0",
+    "@minecraft/server-graphics": "^1.0.0",
+    "@minecraft/server-ui": "^2.4.0",
+    "@minecraft/vanilla-data": "^1.26.70"
   },
   "devDependencies": {
-    "@minecraft/common": "^1.3.0",
-    "@minecraft/math": "2.4.1",
     "@types/node": "^26.6.11",
     "@types/parsimmon": "^1.10.9",
     "parsimmon": "^1.18.1",
