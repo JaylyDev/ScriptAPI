@@ -33,7 +33,7 @@
     "@npm/types": "^2.0.0",
     "@types/node": "^26.6.11",
     "@types/parsimmon": "^1.10.9",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "parsimmon": "^1.18.1",
     "ts-morph": "^28.0.0",
     "typescript": "^6.0.3"
