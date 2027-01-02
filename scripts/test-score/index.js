@@ -44,47 +44,47 @@ export default function testScore(
   }
 
   if (min > max) {
-    this.min = max;
-    this.max = min;
-  } else {
-    this.min = min;
-    this.max = max;
+    const temp = min;
+    min = max;
+    max = temp;
   }
 
   // Objective
+  let obj;
   if (typeof objective == "string") {
-    this.obj = world.scoreboard.getObjective(objective);
+    obj = world.scoreboard.getObjective(objective);
   } else {
-    this.obj = objective;
+    obj = objective;
   }
 
-  if (!this.obj) {
+  if (!obj) {
     throw new Error(
       `Objective "${objective}" not found.`
     );
   }
 
   // Player
+  let plr;
   if (typeof player == "string") {
-    this.plr = this.obj.getParticipants().find((v) => (v.displayName == player));
+    plr = obj.getParticipants().find((v) => (v.displayName == player));
   } else {
-    this.plr = player;
+    plr = player;
   }
 
-  if (!this.plr) {
+  if (!plr) {
     throw new Error(
       `Player "${player}" not found.`
     );
   }
 
-  this.scr = this.obj.getScore(this.plr);
+  const scr = obj.getScore(plr);
 
-  if (typeof this.scr != "number") {
+  if (typeof scr != "number") {
     throw new Error(
       `Score for player "${player}" not found.`
     );
   }
 
-  if (min < this.scr && this.scr > max) return true;
+  if (min < scr && scr > max) return true;
   else return false;
 }
