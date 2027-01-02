@@ -8,4 +8,4 @@ Intl.Collator(locales).compare('10', '20');
 Intl.DateTimeFormat(locales).format(new Date());
 Intl.DisplayNames;
 Intl.NumberFormat(locales).format(1000000000);
-Intl.PluralRules(locales).select(10);
+new Intl.PluralRules(locales).select(10);

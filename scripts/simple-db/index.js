@@ -5,10 +5,13 @@
 import { world } from "@minecraft/server";
 
 /**
- * This is a constructor function that creates a new Database object for managing Minecraft scoreboard objectives.
- * @param {string} name - The name of the database.
+ * Creates a new Database object for managing Minecraft scoreboard objectives.
  */
-export const Database = function(name) {
+export class Database {
+  /**
+   * @param {string} name - The name of the database.
+   */
+  constructor(name) {
 
   /**
    * This function sets the value of a Minecraft scoreboard objective.
@@ -84,4 +87,5 @@ export const Database = function(name) {
        }
        return this;
    }
+  }
 }
